@@ -1,0 +1,298 @@
+{
+  "name": "chatbotx",
+  "version": "1.0.0",
+  "type": "module",
+  "dependencies": {
+    "express": "^4.18.2",
+    "cors": "^2.8.5"
+  }
+}
+import express from "express";
+import cors from "cors";
+import crypto from "crypto";
+
+const app = express();
+app.use(express.json());
+app.use(cors());
+
+const PORT = 3000;
+
+// 🔐 SECRET KEY
+const SECRET = "SHREESH_SUPER_SECRET_999";
+
+// 🔒 storage
+let keyUsers = {};
+let userLimits = {};
+
+// 🔑 KEY VERIFY SYSTEM
+function verifyKey(key, userId) {
+  try {
+    if (!key) return false;
+
+    const parts = key.split("-");
+    if (parts.length !== 3) return false;
+
+    const user = parts[1];
+    const hash = parts[2];
+
+    const checkHash = crypto
+      .createHash("sha256")
+      .update(user + SECRET)
+      .digest("hex")
+      .substring(0, 6);
+
+    if (hash !== checkHash) return false;
+
+    if (!keyUsers[key]) {
+      keyUsers[key] = userId;
+      return true;
+    }
+
+    return keyUsers[key] === userId;
+  } catch {
+    return false;
+  }
+}
+
+// 💬 CHAT API
+app.post("/chat", async (req, res) => {
+  const { message, apiKey, premiumKey, userId } = req.body;
+
+  if (!message || !apiKey) {
+    return res.json({ error: "Missing message or API key" });
+  }
+
+  const isPremium = verifyKey(premiumKey, userId);
+
+  if (!isPremium && message.length > 1000) {
+    return res.json({ error: "Text limit reached (Upgrade needed)" });
+  }
+
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=${apiKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: message }] }]
+        })
+      }
+    );
+
+    const data = await response.json();
+
+    const reply =
+      data?.candidates?.[0]?.content?.parts?.[0]?.text ||
+      data?.error?.message ||
+      "No response from AI";
+
+    res.json({ reply });
+  } catch {
+    res.json({ error: "Chat API failed" });
+  }
+});
+
+// 🖼️ IMAGE API (SAFE FIXED)
+app.post("/image", async (req, res) => {
+  const { prompt, apiKey, premiumKey, userId } = req.body;
+
+  if (!prompt || !apiKey) {
+    return res.json({ error: "Missing prompt or API key" });
+  }
+
+  if (!userLimits[userId]) {
+    userLimits[userId] = { images: 0 };
+  }
+
+  const isPremium = verifyKey(premiumKey, userId);
+
+  if (!isPremium && userLimits[userId].images >= 5) {
+    return res.json({ error: "Image limit reached (Upgrade needed)" });
+  }
+
+  try {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:generateContent?key=${apiKey}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }]
+        })
+      }
+    );
+
+    const data = await response.json();
+
+    userLimits[userId].images++;
+
+    res.json({
+      success: true,
+      message: "Image request sent",
+      data
+    });
+  } catch {
+    res.json({ error: "Image generation failed" });
+  }
+});
+
+app.listen(PORT, () =>
+  console.log(`🔥 Server running: http://localhost:${PORT}`)
+);
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>CHATBOT X</title>
+
+<style>
+body{
+  background:black;
+  color:#0ff;
+  font-family:Arial;
+  margin:0;
+}
+
+#title{
+  text-align:center;
+  font-size:40px;
+  text-shadow:0 0 20px cyan;
+}
+
+#chat{
+  height:60vh;
+  overflow:auto;
+  padding:10px;
+  border-top:1px solid cyan;
+}
+
+input,button{
+  padding:10px;
+  margin:5px;
+  background:black;
+  color:#0ff;
+  border:1px solid cyan;
+}
+
+button{
+  background:linear-gradient(45deg,#00f,#0ff);
+  box-shadow:0 0 10px cyan;
+  cursor:pointer;
+}
+
+#welcome{
+  position:fixed;
+  width:100%;
+  height:100%;
+  background:black;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  flex-direction:column;
+  animation:fade 4s forwards;
+  z-index:10;
+}
+
+#welcome h1{
+  animation:glow 2s infinite alternate, zoom 4s forwards;
+}
+
+@keyframes glow{
+  from{text-shadow:0 0 10px cyan}
+  to{text-shadow:0 0 40px cyan}
+}
+
+@keyframes zoom{
+  to{transform:scale(2);opacity:0}
+}
+
+@keyframes fade{
+  100%{opacity:0;visibility:hidden}
+}
+</style>
+</head>
+
+<body>
+
+<div id="welcome">
+<h1>WELCOME TO CHATBOT X</h1>
+<p>Made by Shreesh</p>
+</div>
+
+<h1 id="title">CHATBOT X</h1>
+
+<input id="api" placeholder="Enter Gemini API Key">
+<input id="premium" placeholder="Enter Premium Key">
+<button onclick="save()">Save</button>
+
+<div id="chat"></div>
+
+<input id="msg" placeholder="Type message">
+<button onclick="send()">Send</button>
+<button onclick="imgGen()">Image</button>
+<button onclick="upgrade()">Upgrade</button>
+
+<script>
+let API = "";
+let PREMIUM = "";
+
+let userId = localStorage.getItem("uid");
+if(!userId){
+  userId = Math.random().toString(36).substring(2);
+  localStorage.setItem("uid", userId);
+}
+
+function save(){
+  API = document.getElementById("api").value;
+  PREMIUM = document.getElementById("premium").value;
+}
+
+async function send(){
+  let msg = document.getElementById("msg").value;
+  if(!msg) return;
+
+  let res = await fetch("http://localhost:3000/chat", {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({
+      message:msg,
+      apiKey:API,
+      premiumKey:PREMIUM,
+      userId
+    })
+  });
+
+  let data = await res.json();
+
+  document.getElementById("chat").innerHTML +=
+  `<p><b>You:</b> ${msg}</p>
+   <p><b>Bot:</b> ${data.reply || data.error}</p>`;
+}
+
+async function imgGen(){
+  let promptText = prompt("Enter image prompt");
+  if(!promptText) return;
+
+  let res = await fetch("http://localhost:3000/image", {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({
+      prompt:promptText,
+      apiKey:API,
+      premiumKey:PREMIUM,
+      userId
+    })
+  });
+
+  let data = await res.json();
+  alert(data.message || data.error);
+}
+
+function upgrade(){
+  window.open("https://wa.me/919081861315");
+}
+</script>
+
+</body>
+</html>
